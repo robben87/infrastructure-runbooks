@@ -4,9 +4,9 @@
 
 - ID: `STD-APACHE-001`
 - Stato: Bozza
-- Versione: 0.3
+- Versione: 0.4
 - Ambito: installazioni Apache HTTP Server 2.4 gestite tramite pacchetti di sistema
-- Sistemi operativi di riferimento: distribuzioni Linux derivate da RHEL e Debian/Ubuntu
+- Sistemi operativi di riferimento: distribuzioni Linux derivate da RHEL e Ubuntu 22.04/24.04
 - Owner tecnico: da definire
 - Ultima revisione: 2026-07-25
 
@@ -70,6 +70,12 @@ apt install apache2
 ```
 
 L'installazione deve includere soltanto pacchetti e dipendenze provenienti dai repository approvati.
+
+Per gli ambienti Ubuntu gestiti, le versioni di riferimento sono:
+
+- **Ubuntu 24.04 LTS:** versione preferita per i nuovi progetti;
+- **Ubuntu 22.04 LTS:** supportata nella fase transitoria verso la versione di riferimento;
+- **Ubuntu 20.04 LTS:** esclusa dal perimetro di questo standard.
 
 ### Verifiche iniziali
 
@@ -140,7 +146,18 @@ I valori MPM non sono universali: devono essere considerati valori di progetto e
 | prefork | `MaxRequestWorkers` | Numero massimo di processi che possono servire richieste. |
 | prefork | `MaxConnectionsPerChild` | Connessioni gestite da un processo prima del riciclo. |
 
-Nella documentazione sorgente sono riportati, come esempi interni da validare, `ServerLimit 32`, `ThreadsPerChild 64` e `MaxRequestWorkers 2048` per `event`, oltre a valori molto più elevati per `prefork`. Non diventano valori standard finché non sono accompagnati da misure di memoria per processo/thread, capacità dei backend e risultati di carico.
+Per l'MPM `event`, la seguente configurazione costituisce una baseline iniziale per carichi elevati:
+
+```apache
+ServerLimit 32
+ThreadLimit 64
+ThreadsPerChild 64
+MaxRequestWorkers 2048
+```
+
+La relazione `ServerLimit × ThreadsPerChild = MaxRequestWorkers` consente fino a 2048 richieste attive simultanee. I valori devono comunque essere validati in base a CPU, RAM, tempi di risposta, capacità dei backend e test di carico.
+
+Per l'MPM `prefork`, i valori di riferimento `ServerLimit 2000`, `StartServers 180` e `MaxRequestWorkers 2000` sono destinati esclusivamente a sistemi adeguatamente dimensionati. Non costituiscono una baseline applicabile indiscriminatamente: il limite deve essere calcolato in base alla memoria fisica disponibile e al consumo medio di ciascun processo Apache, evitando il ricorso allo swap.
 
 Verifiche minime dopo il dimensionamento:
 
@@ -163,7 +180,7 @@ flowchart LR
     A2 --> APP
 ```
 
-Il load balancer distribuisce le richieste tra nodi Apache equivalenti. I nodi applicano le configurazioni di VirtualHost, TLS, autenticazione e proxying. I servizi a valle gestiscono la logica applicativa e l'eventuale accesso ai database.
+Il diagramma rappresenta una possibile architettura a più nodi. L'impiego di VIP o load balancer deve essere valutato caso per caso in base all'architettura, ai requisiti di disponibilità e alle caratteristiche del servizio. Quando presente, il load balancer distribuisce le richieste tra nodi Apache equivalenti. I nodi applicano le configurazioni di VirtualHost, TLS, autenticazione e proxying.
 
 ### Flusso logico di una richiesta
 
@@ -243,11 +260,7 @@ Per definire protocolli, cipher suite e impostazioni TLS si utilizza come riferi
 
 I profili Mozilla sono aggiornati nel tempo. La configurazione generata non deve essere copiata automaticamente in produzione: deve essere revisionata, adattata agli standard aziendali, validata con `configtest` e provata in un ambiente controllato.
 
-Il livello deve essere scelto esplicitamente:
-
-- **Modern:** massima sicurezza, compatibilità limitata ai client moderni;
-- **Intermediate:** compromesso normalmente adatto a una platea eterogenea;
-- eventuali profili legacy devono essere utilizzati soltanto con un requisito documentato, un'analisi del rischio e una scadenza per la loro rimozione.
+Per i nuovi progetti si adotta il profilo Mozilla **Intermediate** come baseline. Per i servizi già esistenti, il profilo deve essere valutato caso per caso considerando client, compatibilità e integrazioni in essere; non sono previsti adeguamenti automatici. Eventuali configurazioni legacy richiedono un requisito documentato, un'analisi del rischio e una scadenza per la loro rimozione.
 
 ### Autenticazione e autorizzazione
 
@@ -278,7 +291,7 @@ Il livello deve essere scelto esplicitamente:
 
 ### Direttive di hardening applicativo
 
-Le seguenti direttive costituiscono una baseline candidata, da verificare rispetto al servizio e allo standard di sicurezza vigente:
+Le seguenti direttive costituiscono la baseline iniziale della POC, da verificare rispetto al servizio e allo standard di sicurezza vigente:
 
 ```apache
 TraceEnable Off
@@ -290,7 +303,7 @@ ServerSignature Off
 - `ServerTokens Prod` riduce le informazioni pubblicate nell'header `Server`.
 - `ServerSignature Off` rimuove la firma di versione dalle pagine generate da Apache.
 
-Per TLS 1.2 e TLS 1.3, una configurazione candidata è:
+Per i nuovi progetti, la baseline iniziale della POC abilita TLS 1.2 e TLS 1.3 e disabilita i session ticket:
 
 ```apache
 SSLProtocol -all +TLSv1.2 +TLSv1.3
@@ -374,7 +387,7 @@ Il livello di log deve essere ripristinato dopo la diagnosi e i log devono esser
 
 ### Reverse proxy con autenticazione LDAP/LDAPS
 
-Questo pattern è riferito a sistemi Ubuntu con Apache davanti a un backend applicativo e autenticazione centralizzata. La versione iniziale della guida cita Ubuntu 20.04 LTS, che deve essere confermata come ancora supportata.
+Questo pattern è riferito a sistemi Ubuntu 22.04 o 24.04 con Apache davanti a un backend applicativo e autenticazione centralizzata. Ubuntu 24.04 è la versione preferita per i nuovi progetti.
 
 Prerequisiti:
 
@@ -423,11 +436,11 @@ Esempio anonimizzato:
 </VirtualHost>
 ```
 
-La password dell'utenza LDAP non deve essere salvata nel repository. La modalità concreta di secret injection deve essere definita e verificata tenendo conto dei permessi del file e del processo Apache.
+La password dell'utenza tecnica LDAP deve essere conservata nel sistema aziendale di secret management e distribuita al servizio mediante un'integrazione approvata. Non deve essere inserita in chiaro nei file di configurazione né versionata nel repository. La modalità concreta di secret injection resta da documentare e deve rispettare i permessi del file e del processo Apache.
 
 La verifica del certificato LDAPS deve rimanere attiva. `LDAPVerifyServerCert off` non è una baseline ammessa: eventuali eccezioni richiedono analisi del rischio, autorizzazione e durata limitata. La CA corretta deve essere installata nel trust store previsto dalla distribuzione o dal componente.
 
-Non sostituire automaticamente `Listen 80` con `Listen 443`: la gestione della porta 80, compreso l'eventuale redirect verso HTTPS, è una scelta del servizio. Prima dell'attivazione occorre verificare almeno autenticazione valida e non valida, appartenenza al gruppo, catena LDAPS, certificato frontend, certificato backend, header inoltrati e comportamento del load balancer.
+La porta TCP `80` deve essere disabilitata per impostazione predefinita. Può essere attivata soltanto quando necessaria al servizio e previa valutazione documentata; l'eventuale redirect HTTP verso HTTPS non è quindi automatico. Prima dell'attivazione occorre verificare almeno autenticazione valida e non valida, appartenenza al gruppo, catena LDAPS, certificato frontend, certificato backend, header inoltrati e, quando presente, comportamento del load balancer.
 
 ### Reverse proxy HTTPS
 
@@ -510,20 +523,15 @@ I runbook diagnostici Apache devono riferirsi a questo standard per layout, prin
 
 ## Punti da validare prima dell'approvazione
 
-- distribuzioni e versioni effettivamente supportate, incluso lo stato di Ubuntu 20.04 LTS;
 - repository di pacchetti approvati;
-- MPM standard e relative eccezioni;
 - layout aziendale di configurazioni e log;
-- profilo Mozilla TLS adottato;
 - moduli obbligatori e vietati;
 - modalità aziendale di gestione dei certificati;
 - strumenti ufficiali di monitoring e centralizzazione dei log;
-- valori MPM approvati per i diversi profili di carico;
-- pattern autorizzati per OIDC, LDAP/LDAPS, reverse proxy e bilanciamento;
-- gestione sicura dei segreti OIDC e delle credenziali tecniche LDAP;
+- pattern autorizzati per OIDC, reverse proxy e bilanciamento;
+- modalità tecnica di integrazione con il sistema aziendale di secret management;
 - CA e trust store approvati per LDAPS e proxy HTTPS;
-- baseline aziendale per `TraceEnable`, `ServerTokens`, `ServerSignature`, protocolli TLS, curve e session ticket;
-- politica per la porta 80 e l'eventuale redirect HTTPS;
+- baseline aziendale definitiva per `TraceEnable`, `ServerTokens`, `ServerSignature`, curve e cipher suite;
 - owner tecnico e frequenza di revisione.
 
 ## Cronologia delle revisioni
@@ -533,3 +541,4 @@ I runbook diagnostici Apache devono riferirsi a questo standard per layout, prin
 | 2026-07-25 | 0.1 | Prima bozza dello standard Apache | AI, da materiale fornito dal tecnico | Da approvare |
 | 2026-07-25 | 0.2 | Aggiunti parametri MPM, casi d'uso OIDC/reverse proxy e monitoraggio | AI, da documentazione tecnica allegata | Da approvare |
 | 2026-07-25 | 0.3 | Aggiunti hardening applicativo e pattern LDAP/LDAPS per reverse proxy | AI, da ulteriore standard allegato | Da approvare |
+| 2026-07-25 | 0.4 | Recepiti gli otto punti validati: Ubuntu, MPM, TLS, LDAP/LDAPS, secret management, porta 80 e load balancer | AI, da validazione del tecnico | Validazione tecnica POC |
