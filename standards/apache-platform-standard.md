@@ -3,11 +3,12 @@
 ## Metadati
 
 - ID: `STD-APACHE-001`
-- Stato: Bozza
-- Versione: 0.4
+- Stato: In revisione
+- Versione: 0.5
 - Ambito: installazioni Apache HTTP Server 2.4 gestite tramite pacchetti di sistema
 - Sistemi operativi di riferimento: distribuzioni Linux derivate da RHEL e Ubuntu 22.04/24.04
-- Owner tecnico: da definire
+- Owner tecnico: SME di riferimento
+- Frequenza di revisione: annuale e in occasione di aggiornamenti rilevanti di Apache, sistema operativo, OpenSSL o baseline Mozilla
 - Ultima revisione: 2026-07-25
 
 ## 1. Introduzione
@@ -40,7 +41,7 @@ Apache non realizza autonomamente un cluster con stato condiviso. La distribuzio
 
 ### Download e gestione dei pacchetti
 
-Per le installazioni standard, software, aggiornamenti e moduli devono essere gestiti attraverso i repository approvati del sistema operativo. I pacchetti della distribuzione possono avere layout, moduli compilati e valori predefiniti diversi rispetto a una compilazione da sorgente.
+Per le installazioni standard, software, aggiornamenti e moduli devono provenire esclusivamente dai repository ufficiali Ubuntu o RHEL. I repository di terze parti non sono ammessi, salvo eccezioni formalmente autorizzate. I pacchetti della distribuzione possono avere layout, moduli compilati e valori predefiniti diversi rispetto a una compilazione da sorgente.
 
 ### Manualistica
 
@@ -69,13 +70,26 @@ yum install httpd
 apt install apache2
 ```
 
-L'installazione deve includere soltanto pacchetti e dipendenze provenienti dai repository approvati.
+L'installazione deve includere soltanto pacchetti e dipendenze provenienti dai repository ufficiali della distribuzione.
 
 Per gli ambienti Ubuntu gestiti, le versioni di riferimento sono:
 
 - **Ubuntu 24.04 LTS:** versione preferita per i nuovi progetti;
 - **Ubuntu 22.04 LTS:** supportata nella fase transitoria verso la versione di riferimento;
 - **Ubuntu 20.04 LTS:** esclusa dal perimetro di questo standard.
+
+### Layout standard
+
+Devono essere utilizzati i percorsi previsti dalla distribuzione:
+
+| Distribuzione | Configurazione | Log |
+|---|---|---|
+| Ubuntu | `/etc/apache2/` | `/var/log/apache2/` |
+| RHEL | `/etc/httpd/` | `/var/log/httpd/` |
+
+### Moduli
+
+Si adotta l'installazione predefinita del pacchetto `apache2` su Ubuntu o `httpd` su RHEL. I moduli aggiuntivi devono essere abilitati esclusivamente quando strettamente necessari al servizio; non è ammessa l'abilitazione preventiva di moduli inutilizzati.
 
 ### Verifiche iniziali
 
@@ -275,9 +289,11 @@ Per i nuovi progetti si adotta il profilo Mozilla **Intermediate** come baseline
 - Utilizzare certificati emessi da CA approvate.
 - Conservare le chiavi private con proprietario e permessi restrittivi.
 - Non trasferire chiavi private nei log, nei ticket o nel repository.
-- Automatizzare rinnovi e monitorare scadenza e corretta installazione dei certificati.
+- Gestire emissione, installazione, rinnovo e sostituzione dei certificati TLS tramite l'automazione aziendale `ca-apirest`.
+- Monitorare scadenza e corretta installazione dei certificati.
 - Disabilitare protocolli e algoritmi non ammessi dallo standard vigente.
 - Verificare la catena completa e il comportamento dei client richiesti.
+- Per LDAPS e HTTPS verso i backend utilizzare esclusivamente CA aziendali o pubbliche attendibili presenti nei trust store standard del sistema operativo. La verifica dei certificati non deve essere disabilitata, salvo eccezioni temporanee formalmente autorizzate.
 
 ### Riduzione della superficie esposta
 
@@ -341,7 +357,7 @@ Gli header devono essere definiti in base al tipo di applicazione e testati per 
 
 ## 5. Casi d'uso di riferimento
 
-I casi d'uso descrivono pattern riutilizzabili. Configurazioni complete, endpoint, certificati, segreti e valori applicativi devono rimanere nella documentazione del servizio.
+I casi d'uso descrivono pattern riutilizzabili, non configurazioni universalmente autorizzate. OIDC, reverse proxy e bilanciamento devono essere definiti e validati caso per caso in base all'architettura e ai requisiti del servizio. Configurazioni complete, endpoint, certificati, segreti e valori applicativi devono rimanere nella documentazione del servizio.
 
 ### Autenticazione OpenID Connect
 
@@ -436,7 +452,7 @@ Esempio anonimizzato:
 </VirtualHost>
 ```
 
-La password dell'utenza tecnica LDAP deve essere conservata nel sistema aziendale di secret management e distribuita al servizio mediante un'integrazione approvata. Non deve essere inserita in chiaro nei file di configurazione né versionata nel repository. La modalità concreta di secret injection resta da documentare e deve rispettare i permessi del file e del processo Apache.
+La password dell'utenza tecnica LDAP deve essere conservata nel sistema aziendale di secret management. L'integrazione per il prelievo e la distribuzione dei segreti deve essere definita e validata caso per caso e deve rispettare i permessi del file e del processo Apache. I segreti non devono mai essere inseriti in chiaro nei file versionati.
 
 La verifica del certificato LDAPS deve rimanere attiva. `LDAPVerifyServerCert off` non è una baseline ammessa: eventuali eccezioni richiedono analisi del rischio, autorizzazione e durata limitata. La CA corretta deve essere installata nel trust store previsto dalla distribuzione o dal componente.
 
@@ -515,24 +531,32 @@ Il set minimo proposto per un web server comprende:
 - disponibilità dei VirtualHost e dei backend;
 - restart, graceful restart e variazioni anomale dell'uptime.
 
-Lo standard deve indicare la piattaforma aziendale di raccolta, le metriche obbligatorie, le soglie e la retention. L'affermazione “non esiste automazione perché il costo-beneficio è irrisorio” non viene assunta come standard: installazione, configurazione, verifica e aggiornamento sono candidati all'automazione quando ripetibilità e numero di nodi lo giustificano.
+Gli strumenti aziendali di riferimento sono:
+
+- **metriche e dashboard:** Telegraf per la raccolta e Grafana per la visualizzazione;
+- **monitoraggio e alerting:** Checkmk;
+- **raccolta dei log:** Filebeat;
+- **elaborazione e inoltro:** Logstash di BL;
+- **centralizzazione e consultazione:** Elasticsearch e Kibana centralizzati.
+
+Metriche obbligatorie, soglie e retention devono essere definite nel contesto del servizio. Installazione, configurazione, verifica e aggiornamento sono candidati all'automazione quando ripetibilità e numero di nodi lo giustificano.
 
 ## Collegamento ai runbook
 
 I runbook diagnostici Apache devono riferirsi a questo standard per layout, principi architetturali, sicurezza e modalità di validazione. I valori specifici di un servizio o ambiente devono rimanere nel relativo inventario o nella documentazione applicativa, non nello standard generale.
 
-## Punti da validare prima dell'approvazione
+## Decisioni validate per la POC
 
-- repository di pacchetti approvati;
-- layout aziendale di configurazioni e log;
-- moduli obbligatori e vietati;
-- modalità aziendale di gestione dei certificati;
-- strumenti ufficiali di monitoring e centralizzazione dei log;
-- pattern autorizzati per OIDC, reverse proxy e bilanciamento;
-- modalità tecnica di integrazione con il sistema aziendale di secret management;
-- CA e trust store approvati per LDAPS e proxy HTTPS;
-- baseline aziendale definitiva per `TraceEnable`, `ServerTokens`, `ServerSignature`, curve e cipher suite;
-- owner tecnico e frequenza di revisione.
+- pacchetti provenienti dai repository ufficiali Ubuntu e RHEL;
+- percorsi standard della distribuzione per configurazioni e log;
+- installazione predefinita di Apache e moduli aggiuntivi solo quando strettamente necessari;
+- gestione completa del ciclo di vita dei certificati TLS tramite `ca-apirest`;
+- Telegraf/Grafana per le metriche, Checkmk per monitoraggio e alerting, Filebeat e Logstash di BL verso Elasticsearch/Kibana centralizzati per i log;
+- OIDC, reverse proxy e bilanciamento validati caso per caso;
+- integrazione con il secret management definita caso per caso, senza segreti in chiaro nei file versionati;
+- CA aziendali o pubbliche attendibili nei trust store standard e verifica certificati obbligatoria;
+- baseline `TraceEnable Off`, `ServerTokens Prod`, `ServerSignature Off`, con cipher suite e curve derivate dal profilo Mozilla `Intermediate` applicabile;
+- owner assegnato allo SME di riferimento e revisione almeno annuale o a seguito di aggiornamenti rilevanti.
 
 ## Cronologia delle revisioni
 
@@ -542,3 +566,4 @@ I runbook diagnostici Apache devono riferirsi a questo standard per layout, prin
 | 2026-07-25 | 0.2 | Aggiunti parametri MPM, casi d'uso OIDC/reverse proxy e monitoraggio | AI, da documentazione tecnica allegata | Da approvare |
 | 2026-07-25 | 0.3 | Aggiunti hardening applicativo e pattern LDAP/LDAPS per reverse proxy | AI, da ulteriore standard allegato | Da approvare |
 | 2026-07-25 | 0.4 | Recepiti gli otto punti validati: Ubuntu, MPM, TLS, LDAP/LDAPS, secret management, porta 80 e load balancer | AI, da validazione del tecnico | Validazione tecnica POC |
+| 2026-07-25 | 0.5 | Recepiti repository, layout, moduli, `ca-apirest`, monitoring, pattern applicativi, secret management, trust store, hardening e governance | AI, da validazione del tecnico | In revisione |
