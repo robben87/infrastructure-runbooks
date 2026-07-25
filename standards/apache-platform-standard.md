@@ -4,7 +4,7 @@
 
 - ID: `STD-APACHE-001`
 - Stato: Bozza
-- Versione: 0.1
+- Versione: 0.2
 - Ambito: installazioni Apache HTTP Server 2.4 gestite tramite pacchetti di sistema
 - Sistemi operativi di riferimento: distribuzioni Linux derivate da RHEL e Debian/Ubuntu
 - Owner tecnico: da definire
@@ -120,6 +120,35 @@ Deve essere attivo un solo MPM.
 - **event:** deriva da `worker` e gestisce in modo più efficiente le connessioni keep-alive, liberando i thread di lavoro quando non stanno elaborando una richiesta. È normalmente la scelta preferibile sui sistemi moderni, salvo incompatibilità documentate.
 
 L'MPM non deve essere scelto sulla base del solo valore predefinito della distribuzione. La scelta deve considerare moduli caricati, compatibilità applicativa, profilo delle connessioni, memoria disponibile e test di carico.
+
+
+### Parametri MPM da dimensionare
+
+I valori MPM non sono universali: devono essere considerati valori di progetto e validati con consumo di memoria, concorrenza attesa, capacità dei backend e test di carico.
+
+| MPM | Parametro | Significato |
+|---|---|---|
+| event/worker | `ServerLimit` | Limite superiore dei processi server configurabili. |
+| event/worker | `StartServers` | Processi figli avviati inizialmente. |
+| event/worker | `MinSpareThreads` / `MaxSpareThreads` | Intervallo desiderato di thread inattivi pronti a servire richieste. |
+| event/worker | `ThreadsPerChild` | Thread di servizio creati da ciascun processo figlio. |
+| event/worker | `MaxRequestWorkers` | Numero massimo di richieste elaborate contemporaneamente. |
+| event/worker | `MaxConnectionsPerChild` | Connessioni gestite da un processo prima del riciclo; `0` non impone un limite. |
+| prefork | `ServerLimit` | Limite superiore dei processi figli configurabili. |
+| prefork | `StartServers` | Processi figli avviati inizialmente. |
+| prefork | `MinSpareServers` / `MaxSpareServers` | Intervallo desiderato di processi inattivi. |
+| prefork | `MaxRequestWorkers` | Numero massimo di processi che possono servire richieste. |
+| prefork | `MaxConnectionsPerChild` | Connessioni gestite da un processo prima del riciclo. |
+
+Nella documentazione sorgente sono riportati, come esempi interni da validare, `ServerLimit 32`, `ThreadsPerChild 64` e `MaxRequestWorkers 2048` per `event`, oltre a valori molto più elevati per `prefork`. Non diventano valori standard finché non sono accompagnati da misure di memoria per processo/thread, capacità dei backend e risultati di carico.
+
+Verifiche minime dopo il dimensionamento:
+
+- assenza del messaggio `server reached MaxRequestWorkers setting`;
+- utilizzo di RAM e swap entro le soglie concordate;
+- scoreboard e worker non saturi;
+- latenza e tasso di errore stabili;
+- backend in grado di sostenere la concorrenza configurata.
 
 ## 2. Architettura interna e diagrammi
 
@@ -271,6 +300,128 @@ Gli header devono essere definiti in base al tipo di applicazione e testati per 
 7. Controllare error log, metriche e comportamento applicativo.
 8. Ripristinare la configurazione precedente se i criteri di validazione non sono soddisfatti.
 
+
+## 5. Casi d'uso di riferimento
+
+I casi d'uso descrivono pattern riutilizzabili. Configurazioni complete, endpoint, certificati, segreti e valori applicativi devono rimanere nella documentazione del servizio.
+
+### Autenticazione OpenID Connect
+
+Su Debian/Ubuntu il modulo può essere installato tramite il pacchetto approvato:
+
+```bash
+apt install libapache2-mod-auth-openidc
+a2enmod auth_openidc
+apache2ctl configtest
+```
+
+Configurazione minima anonimizzata:
+
+```apache
+OIDCProviderMetadataURL https://<identity-provider>/.well-known/openid-configuration
+OIDCRedirectURI https://<nome-servizio>/oauth2callback
+OIDCClientID <client-id>
+OIDCClientSecret <riferimento-al-segreto>
+OIDCCryptoPassphrase <riferimento-al-segreto>
+OIDCRemoteUserClaim preferred_username
+
+<Directory "/percorso/applicazione">
+    AuthType openid-connect
+    Require valid-user
+</Directory>
+```
+
+Per limitare l'accesso mediante claim:
+
+```apache
+Require claim groups:<gruppo-autorizzato>
+```
+
+`OIDCClientSecret` e `OIDCCryptoPassphrase` non devono essere salvati nel repository. La sintassi effettiva del claim deve essere verificata rispetto alla versione di `mod_auth_openidc` e alla struttura dei claim emessi dall'Identity Provider.
+
+Per un debug temporaneo e autorizzato:
+
+```apache
+LogLevel auth_openidc:debug
+```
+
+Il livello di log deve essere ripristinato dopo la diagnosi e i log devono essere controllati per evitare l'esposizione di token o dati personali.
+
+### Reverse proxy HTTPS
+
+Abilitare soltanto i moduli richiesti dal flusso effettivo. Per un proxy HTTP/HTTPS tipico su Debian/Ubuntu:
+
+```bash
+a2enmod proxy proxy_http headers ssl
+apache2ctl configtest
+```
+
+Moduli come `proxy_ajp`, `proxy_balancer`, `proxy_wstunnel`, `rewrite` e `deflate` devono essere abilitati solo se utilizzati.
+
+Esempio minimo anonimizzato:
+
+```apache
+<VirtualHost *:443>
+    ServerName <nome-servizio>
+
+    SSLEngine on
+    SSLCertificateFile <certificato>
+    SSLCertificateKeyFile <chiave-privata>
+
+    ProxyPreserveHost On
+    RequestHeader set X-Forwarded-Proto "https"
+
+    ProxyPass        / http://<backend>:<porta>/
+    ProxyPassReverse / http://<backend>:<porta>/
+
+    ErrorLog  ${APACHE_LOG_DIR}/<servizio>-error.log
+    CustomLog ${APACHE_LOG_DIR}/<servizio>-access.log combined
+</VirtualHost>
+```
+
+Prima del reload:
+
+```bash
+apache2ctl configtest
+systemctl reload apache2
+```
+
+`RemoteIPHeader` e `RemoteIPTrustedProxy` vanno configurati soltanto conoscendo i proxy fidati; in caso contrario un client potrebbe falsificare l'indirizzo sorgente. WebSocket, bilanciamento, sticky session, riscrittura cookie e header di sicurezza richiedono configurazioni dedicate e test applicativi.
+
+Le cipher suite presenti nella documentazione storica che includono `RC4` non sono ammesse come baseline moderna. Protocollo e cipher devono derivare dal profilo Mozilla approvato e dalle versioni effettive di Apache/OpenSSL.
+
+### Bilanciamento applicativo
+
+Esempio schematico:
+
+```apache
+ProxyPass "/app" "balancer://app-cluster" stickysession=JSESSIONID|jsessionid
+
+<Proxy "balancer://app-cluster">
+    BalancerMember "http://<backend-1>:<porta>" route=node1
+    BalancerMember "http://<backend-2>:<porta>" route=node2
+</Proxy>
+```
+
+Affinità, health check, timeout, retry e comportamento in caso di nodo indisponibile devono essere definiti per il singolo servizio.
+
+## 6. Metriche e monitoraggio
+
+Il set minimo proposto per un web server comprende:
+
+- richieste al secondo e connessioni attive;
+- codici HTTP per classe e tasso di errore;
+- latenza e durata per richiesta;
+- byte trasferiti per secondo e per richiesta;
+- utilizzo e saturazione di processi/thread MPM;
+- raggiungimento di `MaxRequestWorkers`;
+- CPU, memoria, swap, filesystem e rete;
+- errori TLS e scadenza dei certificati;
+- disponibilità dei VirtualHost e dei backend;
+- restart, graceful restart e variazioni anomale dell'uptime.
+
+Lo standard deve indicare la piattaforma aziendale di raccolta, le metriche obbligatorie, le soglie e la retention. L'affermazione “non esiste automazione perché il costo-beneficio è irrisorio” non viene assunta come standard: installazione, configurazione, verifica e aggiornamento sono candidati all'automazione quando ripetibilità e numero di nodi lo giustificano.
+
 ## Collegamento ai runbook
 
 I runbook diagnostici Apache devono riferirsi a questo standard per layout, principi architetturali, sicurezza e modalità di validazione. I valori specifici di un servizio o ambiente devono rimanere nel relativo inventario o nella documentazione applicativa, non nello standard generale.
@@ -285,6 +436,9 @@ I runbook diagnostici Apache devono riferirsi a questo standard per layout, prin
 - moduli obbligatori e vietati;
 - modalità aziendale di gestione dei certificati;
 - strumenti ufficiali di monitoring e centralizzazione dei log;
+- valori MPM approvati per i diversi profili di carico;
+- pattern autorizzati per OIDC, reverse proxy e bilanciamento;
+- gestione sicura dei segreti OIDC;
 - owner tecnico e frequenza di revisione.
 
 ## Cronologia delle revisioni
@@ -292,3 +446,4 @@ I runbook diagnostici Apache devono riferirsi a questo standard per layout, prin
 | Data | Versione | Modifica | Proposta da | Approvata da |
 |---|---|---|---|---|
 | 2026-07-25 | 0.1 | Prima bozza dello standard Apache | AI, da materiale fornito dal tecnico | Da approvare |
+| 2026-07-25 | 0.2 | Aggiunti parametri MPM, casi d'uso OIDC/reverse proxy e monitoraggio | AI, da documentazione tecnica allegata | Da approvare |
