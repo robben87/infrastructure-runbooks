@@ -4,7 +4,7 @@
 
 - ID: `STD-APACHE-001`
 - Stato: Bozza
-- Versione: 0.2
+- Versione: 0.3
 - Ambito: installazioni Apache HTTP Server 2.4 gestite tramite pacchetti di sistema
 - Sistemi operativi di riferimento: distribuzioni Linux derivate da RHEL e Debian/Ubuntu
 - Owner tecnico: da definire
@@ -276,6 +276,31 @@ Il livello deve essere scelto esplicitamente:
 - Impostare limiti coerenti per body, timeout, header e connessioni.
 - Applicare patch e aggiornamenti secondo il processo aziendale.
 
+### Direttive di hardening applicativo
+
+Le seguenti direttive costituiscono una baseline candidata, da verificare rispetto al servizio e allo standard di sicurezza vigente:
+
+```apache
+TraceEnable Off
+ServerTokens Prod
+ServerSignature Off
+```
+
+- `TraceEnable Off` disabilita il metodo TRACE e normalmente restituisce `405 Method Not Allowed`.
+- `ServerTokens Prod` riduce le informazioni pubblicate nell'header `Server`.
+- `ServerSignature Off` rimuove la firma di versione dalle pagine generate da Apache.
+
+Per TLS 1.2 e TLS 1.3, una configurazione candidata è:
+
+```apache
+SSLProtocol -all +TLSv1.2 +TLSv1.3
+SSLSessionTickets Off
+```
+
+Un profilo limitato al solo TLS 1.3 può essere adottato esclusivamente se tutti i client supportati sono compatibili. Cipher suite, curve, `SSLHonorCipherOrder` e session ticket devono derivare dal profilo Mozilla approvato e dalle versioni effettive di Apache e OpenSSL; non devono essere mantenuti come valori fissi senza revisione periodica.
+
+`SSLUseStapling` richiede una valutazione completa di raggiungibilità OCSP, cache, comportamento in errore e supporto della catena certificativa. Non deve essere abilitato come singola direttiva isolata.
+
 ### Header di sicurezza
 
 Gli header devono essere definiti in base al tipo di applicazione e testati per evitare regressioni. Possono includere HSTS, Content-Security-Policy, Referrer-Policy, Permissions-Policy, X-Content-Type-Options e protezioni sui cookie. Non devono essere applicati indiscriminatamente senza verificare redirect, sottodomini, contenuti incorporati e dipendenze applicative.
@@ -346,6 +371,63 @@ LogLevel auth_openidc:debug
 ```
 
 Il livello di log deve essere ripristinato dopo la diagnosi e i log devono essere controllati per evitare l'esposizione di token o dati personali.
+
+### Reverse proxy con autenticazione LDAP/LDAPS
+
+Questo pattern è riferito a sistemi Ubuntu con Apache davanti a un backend applicativo e autenticazione centralizzata. La versione iniziale della guida cita Ubuntu 20.04 LTS, che deve essere confermata come ancora supportata.
+
+Prerequisiti:
+
+- certificato server e relativa chiave privata emessi o approvati dalla PKI aziendale;
+- CA necessaria a verificare il server LDAPS;
+- endpoint LDAPS e base DN;
+- utenza tecnica dedicata con privilegi minimi;
+- gruppo autorizzato;
+- VIP o load balancer per l'ambiente di produzione, se previsto dall'architettura.
+
+Pacchetti e moduli candidati su Debian/Ubuntu:
+
+```bash
+apt install apache2
+a2enmod authnz_ldap proxy proxy_http ssl headers
+apache2ctl configtest
+```
+
+Esempio anonimizzato:
+
+```apache
+<VirtualHost *:443>
+    ServerName <nome-servizio>
+
+    SSLEngine on
+    SSLCertificateFile <certificato>
+    SSLCertificateKeyFile <chiave-privata>
+
+    <Location "/">
+        AuthType Basic
+        AuthName "LDAP Authentication"
+        AuthBasicProvider ldap
+        AuthLDAPURL "ldaps://<ldap-host>:636/<base-dn>?sAMAccountName?sub?(objectClass=*)"
+        AuthLDAPBindDN "<utenza-tecnica>"
+        AuthLDAPBindPassword "<riferimento-al-segreto>"
+        AuthLDAPGroupAttributeIsDN on
+        AuthLDAPGroupAttribute member
+        Require ldap-group <dn-gruppo-autorizzato>
+    </Location>
+
+    SSLProxyEngine On
+    SSLProxyCheckPeerCN On
+    SSLProxyCheckPeerExpire On
+    ProxyPass        / https://<backend>:<porta>/
+    ProxyPassReverse / https://<backend>:<porta>/
+</VirtualHost>
+```
+
+La password dell'utenza LDAP non deve essere salvata nel repository. La modalità concreta di secret injection deve essere definita e verificata tenendo conto dei permessi del file e del processo Apache.
+
+La verifica del certificato LDAPS deve rimanere attiva. `LDAPVerifyServerCert off` non è una baseline ammessa: eventuali eccezioni richiedono analisi del rischio, autorizzazione e durata limitata. La CA corretta deve essere installata nel trust store previsto dalla distribuzione o dal componente.
+
+Non sostituire automaticamente `Listen 80` con `Listen 443`: la gestione della porta 80, compreso l'eventuale redirect verso HTTPS, è una scelta del servizio. Prima dell'attivazione occorre verificare almeno autenticazione valida e non valida, appartenenza al gruppo, catena LDAPS, certificato frontend, certificato backend, header inoltrati e comportamento del load balancer.
 
 ### Reverse proxy HTTPS
 
@@ -428,7 +510,7 @@ I runbook diagnostici Apache devono riferirsi a questo standard per layout, prin
 
 ## Punti da validare prima dell'approvazione
 
-- distribuzioni e versioni effettivamente supportate;
+- distribuzioni e versioni effettivamente supportate, incluso lo stato di Ubuntu 20.04 LTS;
 - repository di pacchetti approvati;
 - MPM standard e relative eccezioni;
 - layout aziendale di configurazioni e log;
@@ -437,8 +519,11 @@ I runbook diagnostici Apache devono riferirsi a questo standard per layout, prin
 - modalità aziendale di gestione dei certificati;
 - strumenti ufficiali di monitoring e centralizzazione dei log;
 - valori MPM approvati per i diversi profili di carico;
-- pattern autorizzati per OIDC, reverse proxy e bilanciamento;
-- gestione sicura dei segreti OIDC;
+- pattern autorizzati per OIDC, LDAP/LDAPS, reverse proxy e bilanciamento;
+- gestione sicura dei segreti OIDC e delle credenziali tecniche LDAP;
+- CA e trust store approvati per LDAPS e proxy HTTPS;
+- baseline aziendale per `TraceEnable`, `ServerTokens`, `ServerSignature`, protocolli TLS, curve e session ticket;
+- politica per la porta 80 e l'eventuale redirect HTTPS;
 - owner tecnico e frequenza di revisione.
 
 ## Cronologia delle revisioni
@@ -447,3 +532,4 @@ I runbook diagnostici Apache devono riferirsi a questo standard per layout, prin
 |---|---|---|---|---|
 | 2026-07-25 | 0.1 | Prima bozza dello standard Apache | AI, da materiale fornito dal tecnico | Da approvare |
 | 2026-07-25 | 0.2 | Aggiunti parametri MPM, casi d'uso OIDC/reverse proxy e monitoraggio | AI, da documentazione tecnica allegata | Da approvare |
+| 2026-07-25 | 0.3 | Aggiunti hardening applicativo e pattern LDAP/LDAPS per reverse proxy | AI, da ulteriore standard allegato | Da approvare |
