@@ -1,8 +1,11 @@
 # Template per la stesura di un runbook
 
-Questo file è il questionario standard da fornire a ChatGPT per creare un runbook tecnico.
-Può essere compilato anche parzialmente: le informazioni mancanti verranno richieste una
-alla volta.
+Questo file definisce la struttura completa, le regole operative e i criteri di qualità
+dei runbook tecnici. Non è il modulo da compilare per avviare un nuovo runbook.
+
+Per una nuova richiesta utilizzare [RUNBOOK_REQUEST.md](RUNBOOK_REQUEST.md), che raccoglie
+soltanto le informazioni iniziali essenziali. Le informazioni mancanti verranno poi
+richieste una alla volta e il runbook finale sarà generato secondo questa specifica.
 
 ## Istruzioni per ChatGPT
 
@@ -533,6 +536,7 @@ Distinguere sempre documentazione ufficiale, standard aziendali e raccomandazion
 
 ```text
 templates/
+├── RUNBOOK_REQUEST.md
 └── RUNBOOK_TEMPLATE.md
 
 runbooks/
@@ -550,4 +554,5 @@ Regole:
 - nessun riferimento sensibile nel nome dei file o delle cartelle;
 - runbook principale nel file `README.md`;
 - diagrammi e immagini nella cartella `assets`;
-- template centrale nel file `templates/RUNBOOK_TEMPLATE.md`.
+- richiesta iniziale nel file `templates/RUNBOOK_REQUEST.md`;
+- specifica completa nel file `templates/RUNBOOK_TEMPLATE.md`.
