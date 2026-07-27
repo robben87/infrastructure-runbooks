@@ -7,7 +7,7 @@
 - Versione: 0.5
 - Ambito: installazioni Apache HTTP Server 2.4 gestite tramite pacchetti di sistema
 - Sistemi operativi di riferimento: distribuzioni Linux derivate da RHEL e Ubuntu 22.04/24.04
-- Owner tecnico: SME di riferimento
+- Owner tecnico: pippo.pluto
 - Frequenza di revisione: annuale e in occasione di aggiornamenti rilevanti di Apache, sistema operativo, OpenSSL o baseline Mozilla
 - Ultima revisione: 2026-07-25
 
